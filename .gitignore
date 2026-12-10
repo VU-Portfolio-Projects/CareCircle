@@ -1,15 +1,23 @@
-node_modules/
-dist/
-.expo/
-*.db
-*.db-shm
-*.db-wal
+# dependencies
+/node_modules
 
-# Playwright
-test-results/
-playwright-report/
+# next.js
+/.next/
+/out/
+*.tsbuildinfo
+next-env.d.ts
 
-# Vercel and secrets
+# tests
+/coverage
+/test-results/
+/playwright-report/
+
+# misc
+.DS_Store
+*.pem
+npm-debug.log*
+
+# Vercel and secrets: never commit these
 .vercel
 .env*
 !.env.example
