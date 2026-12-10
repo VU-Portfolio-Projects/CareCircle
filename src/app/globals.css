@@ -1,0 +1,153 @@
+@import "tailwindcss";
+
+/*
+ * CareCircle tokens. A warm "paper" ground like a kitchen calendar, one brand
+ * colour (plum) for actions, and four status colours that only ever mean dose
+ * status. Every status is also a symbol and a word, never colour alone.
+ * Light and dark follow the device setting.
+ */
+:root {
+  --paper: #faf7f2;
+  --surface: #ffffff;
+  --sunken: #f1ece4;
+  --line: #e3dcd1;
+  --line-strong: #b9ae9f;
+  --ink: #1e1a16;
+  --ink-soft: #55504a;
+  --ink-faint: #6b645c;
+  --brand: #5b2a86;
+  --brand-ink: #ffffff;
+  --brand-deep: #431d66;
+  --brand-soft: #f0e8f7;
+  --taken: #1b6e43;
+  --taken-ink: #ffffff;
+  --taken-soft: #e2f2e8;
+  --missed: #b3261e;
+  --missed-soft: #fbe6e3;
+  --late: #8a5300;
+  --late-soft: #fbefd6;
+  --due: #1e4fc2;
+  --due-soft: #e4ebfb;
+  --focus: #1e4fc2;
+  --shadow: 0 1px 2px rgb(30 26 22 / 0.06), 0 4px 16px rgb(30 26 22 / 0.05);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #15121a;
+    --surface: #1f1b25;
+    --sunken: #2a2531;
+    --line: #38313f;
+    --line-strong: #6a6071;
+    --ink: #f3efea;
+    --ink-soft: #cbc4bc;
+    --ink-faint: #aaa29a;
+    --brand: #cdb2ee;
+    --brand-ink: #1f1430;
+    --brand-deep: #e3d3f7;
+    --brand-soft: #33264a;
+    --taken: #7dd3a0;
+    --taken-ink: #0e2418;
+    --taken-soft: #173a28;
+    --missed: #ff9a8d;
+    --missed-soft: #4a1f1b;
+    --late: #f0be6a;
+    --late-soft: #3f2e12;
+    --due: #9db8ff;
+    --due-soft: #1c2a4d;
+    --focus: #9db8ff;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-ink-faint: var(--ink-faint);
+  --color-brand: var(--brand);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-deep: var(--brand-deep);
+  --color-brand-soft: var(--brand-soft);
+  --color-taken: var(--taken);
+  --color-taken-ink: var(--taken-ink);
+  --color-taken-soft: var(--taken-soft);
+  --color-missed: var(--missed);
+  --color-missed-soft: var(--missed-soft);
+  --color-late: var(--late);
+  --color-late-soft: var(--late-soft);
+  --color-due: var(--due);
+  --color-due-soft: var(--due-soft);
+  --font-sans: var(--font-atkinson), ui-sans-serif, system-ui, sans-serif;
+  --shadow-card: var(--shadow);
+}
+
+/*
+ * Type scale is in rem, so "Larger text" only has to change the root size:
+ * 18px normally, 22px for larger text (on top of the browser's own setting,
+ * because these are percentages).
+ */
+html {
+  font-size: 112.5%;
+  -webkit-text-size-adjust: 100%;
+}
+html[data-text="large"] {
+  font-size: 137.5%;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  line-height: 1.45;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Times and counts line up in columns. */
+.tabular {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pop-in {
+    animation: pop-in 220ms ease-out;
+  }
+  .rise-in {
+    animation: rise-in 200ms ease-out;
+  }
+}
+@keyframes pop-in {
+  from { transform: scale(0.6); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+@keyframes rise-in {
+  from { transform: translateY(12px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+/* <details> summary without the default marker; we draw our own. */
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+
+/*
+ * A grid's single implicit column is sized by its widest child's min-content
+ * by default, which can push a phone layout wider than the screen. Default it
+ * to "fill the space" instead; grid-cols-* utilities still override this.
+ */
+@layer base {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
