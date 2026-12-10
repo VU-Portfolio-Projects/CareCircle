@@ -1,104 +1,68 @@
-import { createRequire } from "node:module";
-import type { DatabaseSync } from "node:sqlite";
+import { existsSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
 
-const { DatabaseSync: Sqlite } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
-export type Db = DatabaseSync;
+export type Db = pg.Pool;
+/** Anything that can run a query: the pool, or a client inside a transaction. */
+export type Q = Pick<pg.Pool, "query"> | pg.PoolClient;
+export type Row = Record<string, unknown>;
 
-const SCHEMA = `
-PRAGMA foreign_keys = ON;
-PRAGMA journal_mode = WAL;
+// Postgres `date`-like columns are stored as text; keep numeric types as JS numbers.
+pg.types.setTypeParser(pg.types.builtins.INT8, (v) => Number(v));
 
-CREATE TABLE IF NOT EXISTS circles (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  patient_name TEXT NOT NULL,
-  timezone TEXT NOT NULL,
-  utc_offset_min INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS users (
-  id TEXT PRIMARY KEY,
-  circle_id TEXT NOT NULL REFERENCES circles(id),
-  name TEXT NOT NULL,
-  relation TEXT NOT NULL,
-  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  role TEXT NOT NULL CHECK (role IN ('patient','caregiver','family')),
-  password_hash TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS medicines (
-  id TEXT PRIMARY KEY,
-  circle_id TEXT NOT NULL REFERENCES circles(id),
-  name TEXT NOT NULL,
-  strength TEXT NOT NULL,
-  form TEXT NOT NULL,
-  purpose TEXT NOT NULL DEFAULT '',
-  instructions TEXT NOT NULL DEFAULT '',
-  missed_dose_note TEXT NOT NULL DEFAULT '',
-  schedule TEXT NOT NULL,              -- JSON Schedule
-  units_per_dose REAL NOT NULL CHECK (units_per_dose > 0),
-  start_date TEXT NOT NULL,
-  end_date TEXT,
-  stock REAL NOT NULL DEFAULT 0 CHECK (stock >= 0),
-  critical INTEGER NOT NULL DEFAULT 0,
-  pill TEXT NOT NULL,                  -- JSON { shape, colors }
-  stopped_at TEXT,
-  replaces TEXT REFERENCES medicines(id),   -- set when a schedule change started a new version
-  created_at TEXT NOT NULL
-);
-
--- One row per dose that someone marked. The primary key is the dose itself,
--- so two people tapping "Taken" at once can't record it twice or take stock twice.
-CREATE TABLE IF NOT EXISTS dose_logs (
-  dose_id TEXT PRIMARY KEY,
-  medicine_id TEXT NOT NULL REFERENCES medicines(id),
-  status TEXT NOT NULL CHECK (status IN ('taken','skipped')),
-  at_date TEXT NOT NULL,
-  at_minute INTEGER NOT NULL,
-  reason TEXT,
-  by_user TEXT NOT NULL REFERENCES users(id),
-  logged_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS dose_logs_med ON dose_logs (medicine_id);
-
-CREATE TABLE IF NOT EXISTS appointments (
-  id TEXT PRIMARY KEY,
-  circle_id TEXT NOT NULL REFERENCES circles(id),
-  title TEXT NOT NULL,
-  with_whom TEXT NOT NULL,
-  place TEXT NOT NULL,
-  starts_at_date TEXT NOT NULL,
-  starts_at_minute INTEGER NOT NULL,
-  notes TEXT NOT NULL DEFAULT '',
-  companion_id TEXT REFERENCES users(id),
-  created_by TEXT NOT NULL REFERENCES users(id)
-);
-
-CREATE TABLE IF NOT EXISTS activity (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  circle_id TEXT NOT NULL REFERENCES circles(id),
-  user_id TEXT NOT NULL REFERENCES users(id),
-  kind TEXT NOT NULL,
-  text TEXT NOT NULL,
-  at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS activity_circle ON activity (circle_id, id DESC);
-`;
-
-export function openDb(path: string): Db {
-  const db = new Sqlite(path);
-  db.exec(SCHEMA);
-  return db;
+/**
+ * One small pool per process. On Vercel, Fluid Compute reuses the instance
+ * across requests, so the pool is created once per instance and kept small.
+ */
+export function createPool(connectionString: string, max = 5): Db {
+  return new pg.Pool({ connectionString, max, idleTimeoutMillis: 10_000 });
 }
 
-export function tx<T>(db: Db, fn: () => T): T {
-  db.exec("BEGIN IMMEDIATE");
+export async function all<T = Row>(q: Q, sql: string, params: unknown[] = []): Promise<T[]> {
+  return (await q.query(sql, params)).rows as T[];
+}
+export async function one<T = Row>(q: Q, sql: string, params: unknown[] = []): Promise<T | undefined> {
+  return (await q.query(sql, params)).rows[0] as T | undefined;
+}
+
+export async function tx<T>(db: Db, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+  const c = await db.connect();
   try {
-    const out = fn();
-    db.exec("COMMIT");
+    await c.query("BEGIN");
+    const out = await fn(c);
+    await c.query("COMMIT");
     return out;
   } catch (e) {
-    db.exec("ROLLBACK");
+    await c.query("ROLLBACK").catch(() => {});
     throw e;
+  } finally {
+    c.release();
   }
+}
+
+// server/migrations, whether this runs from src/ (tsx) or dist/src/ (compiled).
+const migrationsDir = () => ["../migrations/", "../../migrations/"].map((p) => fileURLToPath(new URL(p, import.meta.url))).find((d) => existsSync(d))!;
+
+/**
+ * Applies the SQL files in migrations/ in name order, each once, inside a
+ * transaction. An advisory lock keeps two runs from racing.
+ */
+export async function migrate(db: Db, log: (s: string) => void = () => {}): Promise<string[]> {
+  const dir = migrationsDir();
+  const files = (await readdir(dir)).filter((f) => f.endsWith(".sql")).sort();
+  return tx(db, async (c) => {
+    await c.query("SELECT pg_advisory_xact_lock(4600)");
+    await c.query("CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())");
+    const done = new Set((await all<{ name: string }>(c, "SELECT name FROM schema_migrations")).map((r) => r.name));
+    const applied: string[] = [];
+    for (const f of files) {
+      if (done.has(f)) continue;
+      await c.query(await readFile(dir + f, "utf8"));
+      await c.query("INSERT INTO schema_migrations (name) VALUES ($1)", [f]);
+      applied.push(f);
+      log(`applied ${f}`);
+    }
+    return applied;
+  });
 }

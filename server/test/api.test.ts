@@ -1,18 +1,20 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
-import { openDb } from "../src/db.js";
-import { DEMO_PASSWORD, seed } from "../src/seed.js";
+import { DEMO_PASSWORD, seedCircle } from "../src/seed.js";
+import { testPool } from "./db.js";
 
 // 11:00 am IST on Saturday 10 October 2026.
 let now = new Date("2026-10-10T05:30:00Z");
+const db = testPool();
 let app: ReturnType<typeof buildApp>["app"];
 
-beforeEach(() => {
+beforeEach(async () => {
   now = new Date("2026-10-10T05:30:00Z");
-  const db = openDb(":memory:");
-  seed(db, now);
+  await db.query("TRUNCATE circles CASCADE");
+  await seedCircle(db, now);
   app = buildApp({ db, jwtSecret: "test", now: () => now }).app;
 });
+afterAll(() => db.end());
 
 async function as(who: "lakshmi" | "priya" | "arjun") {
   const r = await app.inject({ method: "POST", url: "/auth/login", payload: { email: `${who}@carecircle.app`, password: DEMO_PASSWORD } });
@@ -55,6 +57,16 @@ describe("marking doses", () => {
     const after = (await get(priya, "/medicines")).medicines.find((m: { name: string }) => m.name === "Amlodipine");
     expect(after.stock).toBe(before - 1);
     expect(doseOf(await get(amma, "/today"), "Amlodipine", "08:00").status).toBe("taken_late");
+  });
+
+  it("stays correct when many people tap the same dose at once", async () => {
+    const people = [await as("lakshmi"), await as("priya"), await as("arjun")];
+    const before = (await get(people[1]!, "/medicines")).medicines.find((m: { name: string }) => m.name === "Amlodipine").stock;
+    const id = encodeURIComponent(doseOf(await get(people[0]!, "/today"), "Amlodipine", "08:00").id);
+    const results = await Promise.all(Array.from({ length: 9 }, (_, i) => post(people[i % 3]!, `/doses/${id}/taken`)));
+    expect(results.every((r) => r.statusCode === 200)).toBe(true);
+    expect(results.filter((r) => r.json().replayed === false)).toHaveLength(1);
+    expect((await get(people[1]!, "/medicines")).medicines.find((m: { name: string }) => m.name === "Amlodipine").stock).toBe(before - 1);
   });
 
   it("asks before marking a dose that's hours away", async () => {
@@ -109,6 +121,12 @@ describe("permissions", () => {
     expect((await post(await as("lakshmi"), `/appointments/${cardio.id}/companion`, { going: true })).statusCode).toBe(403);
     expect((await post(await as("arjun"), `/appointments/${cardio.id}/companion`, { going: true })).json().companion.name).toBe("Arjun Iyer");
     expect((await post(await as("priya"), `/appointments/${cardio.id}/companion`, { going: true })).json().error.code).toBe("taken");
+  });
+  it("can't read another circle's data", async () => {
+    await seedCircle(db, now, { demo: { clockShiftMin: 0 } });
+    const other = (await db.query("SELECT m.id FROM medicines m JOIN circles c ON c.id = m.circle_id WHERE c.is_demo LIMIT 1")).rows[0].id;
+    const r = await post(await as("priya"), `/medicines/${other}/refill`, { units: 5 });
+    expect(r.statusCode).toBe(404);
   });
 });
 
